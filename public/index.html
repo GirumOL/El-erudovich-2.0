@@ -1,0 +1,797 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>El Erudovich • Tablero Online</title>
+  <script src="/socket.io/socket.io.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: radial-gradient(circle at 35% 45%, #f0e6cc 0%, #dcd0af 68%, #c7b68e 100%);
+      color: #241c13; font-family: 'Segoe UI', system-ui, sans-serif;
+      height: 100vh; display: grid; grid-template-rows: 44px 1fr 30px; overflow: hidden;
+    }
+
+    /* BARRA SUPERIOR RESPONSIVA (SIN RECORTES) */
+    .topbar {
+      background: linear-gradient(180deg, #faf4e3 0%, #e9dec1 100%);
+      border-bottom: 2px solid #8a7352; box-shadow: 0 2px 8px rgba(42,28,12,0.16);
+      padding: 0 10px; display: flex; align-items: center; justify-content: space-between; gap: 6px; z-index: 20;
+    }
+    .top-group { display: flex; align-items: center; gap: 5px; min-width: 0; }
+    .brand-title {
+      font-family: Georgia, serif; font-weight: 900; font-size: clamp(0.75rem, 1.05vw, 0.96rem);
+      letter-spacing: 0.6px; color: #241c13; white-space: nowrap;
+      padding-right: 8px; border-right: 1.5px solid #b8a37e;
+    }
+    .sala-tag { font-size: 0.78rem; font-weight: 800; color: #5c4b36; white-space: nowrap; }
+    .top-btn {
+      background: linear-gradient(180deg, #fbf6e8, #ebe0c4); border: 1.5px solid #9c8460;
+      border-radius: 6px; padding: 3px 7px; font-size: 0.73rem; font-weight: 800;
+      color: #272018; cursor: pointer; display: inline-flex; align-items: center; gap: 3px;
+      text-decoration: none; white-space: nowrap;
+    }
+    .top-btn:hover { background: #e3d3ad; }
+    .turn-pill {
+      background: linear-gradient(180deg, #f7ebd0, #e3ce9e); border: 2px solid #78603f;
+      border-radius: 999px; padding: 3px 12px; font-family: Georgia, serif; font-weight: 900;
+      font-size: clamp(0.74rem, 0.95vw, 0.9rem); display: inline-flex; align-items: center; gap: 6px;
+      white-space: nowrap; box-shadow: inset 0 1px 0 rgba(255,255,255,0.7);
+    }
+    .player-dots { display: inline-flex; gap: 3px; align-items: center; }
+    .pdot { width: 8px; height: 8px; border-radius: 50%; border: 1px solid #3c2f20; background: #c5b699; }
+
+    /* MAIN */
+    .main-grid { display: grid; grid-template-columns: 1fr minmax(300px, 360px); gap: 10px; padding: 8px 10px; overflow: hidden; }
+
+    /* TABLERO ILUSTRADO VECTORIAL */
+    .board-stage { position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+    .board-wrap {
+      position: relative; width: 100%; height: 100%;
+      max-width: calc((100vh - 90px) * 1.388);
+      max-height: calc(100vw * 0.72);
+      aspect-ratio: 1000 / 720;
+      border-radius: 12px;
+      box-shadow: 0 12px 32px rgba(38,24,10,0.34);
+      overflow: hidden;
+    }
+    .board-svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+    .pipe-flow { stroke-dasharray: 10 7; animation: pipeDash 1.6s linear infinite; }
+    @keyframes pipeDash { to { stroke-dashoffset: -34; } }
+    .active-halo { transform-box: fill-box; transform-origin: center; animation: haloPulse 1.25s ease-in-out infinite; }
+    @keyframes haloPulse { 0%,100% { opacity: 0.55; transform: scale(0.96); } 50% { opacity: 1; transform: scale(1.06); } }
+
+    /* FICHAS DE PERSONAJES EN EL TABLERO */
+    .token-layer { position: absolute; inset: 0; pointer-events: none; z-index: 10; }
+    .char-token {
+      position: absolute;
+      transform: translate(-50%, -62%);
+      transition: left 0.22s cubic-bezier(0.3, 0.85, 0.4, 1), top 0.22s cubic-bezier(0.3, 0.85, 0.4, 1);
+      display: flex; flex-direction: column; align-items: center;
+      filter: drop-shadow(0 4px 5px rgba(24,14,4,0.55));
+    }
+    .char-token.sliding { transition: left 0.9s cubic-bezier(0.22, 1, 0.36, 1), top 0.9s cubic-bezier(0.22, 1, 0.36, 1); }
+    .char-token.hopping .token-body { animation: hopBounce 0.21s ease-out; }
+    @keyframes hopBounce { 0% { transform: translateY(0) scale(1); } 50% { transform: translateY(-16px) scale(1.12); } 100% { transform: translateY(0) scale(1); } }
+    .token-body { display: flex; flex-direction: column; align-items: center; }
+    .token-pin {
+      width: clamp(28px, 3.2vw, 40px); height: clamp(28px, 3.2vw, 40px);
+      border-radius: 50%; border: 2.5px solid #fdf7e6;
+      box-shadow: 0 0 0 2px #241c13, inset 0 2px 4px rgba(255,255,255,0.35);
+      overflow: hidden; display: flex; align-items: center; justify-content: center;
+    }
+    .token-pin svg { width: 100%; height: 100%; display: block; }
+    .token-tag {
+      background: #fdf8ea; border: 1.5px solid #2b231b; border-radius: 4px;
+      padding: 0 4px; font-size: 7.5px; font-weight: 900; text-transform: uppercase;
+      color: #1f1811; white-space: nowrap; margin-top: -2px;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.25);
+    }
+
+    /* PANEL DERECHO */
+    .right-col {
+      background: linear-gradient(180deg, #f6efe0 0%, #e7dcc0 100%);
+      border: 2.5px solid #7d6748; border-radius: 11px;
+      box-shadow: inset 0 0 0 2px #fbf7ec, 0 6px 20px rgba(38,26,12,0.22);
+      padding: 9px 11px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto;
+    }
+    .sec-title { font-size: 0.72rem; font-weight: 900; letter-spacing: 0.9px; text-transform: uppercase; color: #524029; margin-bottom: 4px; }
+
+    /* MAZO FÍSICO */
+    .deck-bar {
+      display: flex; align-items: center; gap: 10px;
+      background: linear-gradient(180deg, #efe4c7, #e2d2ac);
+      border: 1.5px solid #9c8460; border-radius: 9px; padding: 6px 10px;
+    }
+    .deck-stack { position: relative; width: 38px; height: 50px; flex-shrink: 0; }
+    .deck-card {
+      position: absolute; inset: 0; border-radius: 5px;
+      background: radial-gradient(circle at 35% 30%, #486b3c, #1f3319);
+      border: 2px solid #dec183;
+      display: flex; align-items: center; justify-content: center;
+      color: #f7e3ad; font-family: Georgia, serif; font-weight: 900; font-size: 13px;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.35);
+    }
+    .deck-card:nth-child(1) { transform: translate(4px, 4px); opacity: 0.7; }
+    .deck-card:nth-child(2) { transform: translate(2px, 2px); opacity: 0.85; }
+    .deck-stack.dealing .deck-card:nth-child(3) { animation: deckPop 0.55s ease-out; }
+    @keyframes deckPop { 0% { transform: translate(0,0); } 45% { transform: translate(18px,-14px) rotate(12deg) scale(1.1); } 100% { transform: translate(0,0); } }
+
+    /* CARTA CON FILIGRANA */
+    .ornate-card-wrap { perspective: 1200px; position: relative; }
+    .ornate-card-inner { position: relative; width: 100%; transform-style: preserve-3d; }
+    .ornate-card-inner.deal-anim { animation: dealFromDeck 0.85s cubic-bezier(0.2, 0.9, 0.3, 1) forwards; }
+    @keyframes dealFromDeck {
+      0% { transform: translate(-75px,-50px) scale(0.32) rotateZ(-14deg) rotateY(180deg); opacity: 0.2; }
+      50% { transform: translate(-12px,-10px) scale(0.9) rotateZ(-2deg) rotateY(95deg); opacity: 1; }
+      100% { transform: translate(0,0) scale(1) rotateZ(0) rotateY(0); opacity: 1; }
+    }
+    .card-face { backface-visibility: hidden; border-radius: 10px; }
+    .ornate-card-front {
+      position: relative; background: #fbf7ec; border: 2px solid #8c7654;
+      box-shadow: inset 0 0 0 3px #fbf7ec, inset 0 0 0 4.5px #cbb68d, 0 5px 14px rgba(48,34,18,0.14);
+      padding: 12px 11px 17px; text-align: center; overflow: visible;
+    }
+    .card-cat-bar { height: 5px; border-radius: 4px; margin: -4px -2px 8px; }
+    .ornate-card-back {
+      position: absolute; inset: 0; transform: rotateY(180deg);
+      background: radial-gradient(circle, #435c38, #1e2c19); border: 3px solid #d5b87a;
+      display: flex; align-items: center; justify-content: center;
+      color: #f3dc9b; font-family: Georgia, serif; font-weight: 900; font-size: 1.2rem; letter-spacing: 2px;
+    }
+    .timer-medallion {
+      position: absolute; bottom: -13px; left: 50%; transform: translateX(-50%);
+      width: 38px; height: 38px; border-radius: 50%;
+      background: linear-gradient(180deg, #faf0d2, #d4ba83); border: 2px solid #59462e;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 0.68rem; font-weight: 900; color: #241c13; box-shadow: 0 2px 6px rgba(0,0,0,0.28);
+    }
+    .q-title { font-family: Georgia, serif; font-size: 0.94rem; font-weight: 800; color: #1f1811; margin: 4px 0 7px; line-height: 1.28; }
+    .badges-row { display: flex; justify-content: center; gap: 4px; flex-wrap: wrap; margin-bottom: 4px; }
+    .pill-badge { font-size: 0.66rem; background: #ede0c0; border: 1px solid #b59e76; color: #36291a; padding: 2px 7px; border-radius: 999px; font-weight: 700; }
+    .q-grid { display: grid; gap: 4px; text-align: left; }
+    .q-item { background: #f2ead4; border: 1.5px solid #c2ad88; border-radius: 6px; padding: 4px 8px; font-size: 0.79rem; font-weight: 600; color: #241c13; }
+    .cols-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+    .aprox-row { display: flex; justify-content: space-between; background: #f2ead4; border: 1px solid #bfa984; padding: 5px 8px; border-radius: 6px; font-size: 0.8rem; }
+    .aprox-winner { background: #cde5c7; border-color: #3f7d38; font-weight: 800; }
+
+    /* BANDEJA DE LUJO: NOGAL + PAÑO VERDE ESMERALDA + DADOS 3D ISOMÉTRICOS + CUBILETE DE CUERO */
+    .felt-tray {
+      position: relative; height: 112px;
+      background: radial-gradient(ellipse at 42% 48%, #2f704a 0%, #1f5235 65%, #143824 100%);
+      border: 8px solid #59391c;
+      border-top-color: #7c532d; border-left-color: #6b4523; border-bottom-color: #3b230f; border-right-color: #3f2611;
+      border-radius: 10px;
+      box-shadow: inset 0 8px 20px rgba(0,0,0,0.6), inset 0 0 0 2px rgba(215,190,136,0.28), 0 5px 12px rgba(28,18,6,0.32);
+      display: flex; align-items: center; justify-content: center; gap: 24px; padding-right: 60px; overflow: hidden;
+    }
+    .felt-tray::before {
+      content: ""; position: absolute; inset: 5px; border: 1px dashed rgba(236, 217, 168, 0.3); border-radius: 4px; pointer-events: none;
+    }
+    .cup-svg-wrap { position: absolute; right: 8px; top: 10px; width: 68px; height: 68px; z-index: 6; pointer-events: none; filter: drop-shadow(-4px 6px 6px rgba(0,0,0,0.55)); }
+    .cup-svg-wrap.shaking { animation: cupShake 0.65s ease-in-out; }
+    @keyframes cupShake {
+      0% { transform: rotate(0) translate(0,0); }
+      20% { transform: rotate(-22deg) translate(-8px,-6px); }
+      45% { transform: rotate(10deg) translate(3px,4px); }
+      70% { transform: rotate(-28deg) translate(-16px,-3px); }
+      100% { transform: rotate(0) translate(0,0); }
+    }
+    .die-slot { position: relative; display: flex; flex-direction: column; align-items: center; }
+    .die-shadow {
+      width: 44px; height: 14px; border-radius: 50%;
+      background: radial-gradient(ellipse, rgba(0,0,0,0.62) 0%, transparent 72%);
+      margin-top: -4px; pointer-events: none;
+    }
+    .die-slot.toss-0 { animation: dieToss0 1.05s cubic-bezier(0.2, 0.85, 0.35, 1); }
+    .die-slot.toss-1 { animation: dieToss1 1.05s cubic-bezier(0.2, 0.85, 0.35, 1); }
+    @keyframes dieToss0 { 0% { transform: translate(115px,-20px) scale(0.45); opacity:0; } 35% { transform: translate(24px,-24px) scale(1.1); opacity:1; } 68% { transform: translate(-8px,6px) scale(0.96); } 84% { transform: translate(3px,-5px); } 100% { transform: translate(0,0); } }
+    @keyframes dieToss1 { 0% { transform: translate(85px,-12px) scale(0.45); opacity:0; } 40% { transform: translate(12px,18px) scale(1.1); opacity:1; } 72% { transform: translate(-6px,-8px) scale(0.96); } 86% { transform: translate(3px,4px); } 100% { transform: translate(0,0); } }
+    .die-scene { width: 42px; height: 42px; perspective: 360px; }
+    .die-cube { width: 100%; height: 100%; position: relative; transform-style: preserve-3d; transition: transform 1.05s cubic-bezier(0.16, 0.85, 0.3, 1); }
+    .die-face {
+      position: absolute; width: 42px; height: 42px;
+      background: linear-gradient(145deg, #fffdf5 0%, #ede1c2 65%, #d6c39b 100%);
+      border: 1.5px solid #8a7352; border-radius: 8px;
+      display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr);
+      padding: 6px; gap: 1px;
+      box-shadow: inset 0 1px 2px rgba(255,255,255,0.9), inset 0 -2px 4px rgba(105,82,48,0.25);
+    }
+    .pip { width: 7.5px; height: 7.5px; background: radial-gradient(circle at 35% 35%, #4a3a26, #17110a); border-radius: 50%; place-self: center; box-shadow: inset 0 1px 2px rgba(0,0,0,0.8), 0 1px 0 rgba(255,255,255,0.5); }
+    .f1 { transform: rotateY(0deg) translateZ(21px); } .f2 { transform: rotateY(180deg) translateZ(21px); }
+    .f3 { transform: rotateY(90deg) translateZ(21px); } .f4 { transform: rotateY(-90deg) translateZ(21px); }
+    .f5 { transform: rotateX(90deg) translateZ(21px); } .f6 { transform: rotateX(-90deg) translateZ(21px); }
+
+    .brass-btn {
+      width: 100%; margin-top: 6px;
+      background: linear-gradient(180deg, #dfc68e 0%, #b79452 100%);
+      border: 2px solid #6b522c; border-radius: 8px; padding: 7px 12px;
+      font-family: Georgia, serif; font-weight: 900; font-size: 0.85rem; color: #21180d;
+      cursor: pointer; text-decoration: none; display: inline-block; text-align: center;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.55), 0 2px 5px rgba(45,30,12,0.2);
+    }
+    .brass-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .brass-btn.sec { background: linear-gradient(180deg, #f2e8ce, #dccaa1); }
+
+    /* MARCADOR */
+    .score-list { display: grid; gap: 5px; }
+    .score-row { display: grid; grid-template-columns: 16px 32px 1fr auto; align-items: center; gap: 7px; background: #fbf6e8; border: 1.5px solid #bfa984; border-radius: 8px; padding: 5px 8px; font-size: 0.81rem; }
+    .score-row.is-turn { background: #f2e2b6; border-color: #7d6238; box-shadow: 0 0 0 1.5px #7d6238; }
+    .score-row.eliminated { opacity: 0.45; }
+    .avatar-dot { width: 30px; height: 30px; border-radius: 50%; border: 2px solid #2b231b; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+    .avatar-dot svg { width: 100%; height: 100%; display: block; }
+
+    .qr-box { background: #fff; padding: 6px; border-radius: 8px; border: 1.5px solid #8c7654; display: inline-block; margin: 5px 0; }
+    .qr-box img { display: block; width: 116px; height: 116px; }
+    .chips-wrap { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; margin: 4px 0 5px; }
+    .chip { padding: 3px 7px; border-radius: 999px; font-size: 0.67rem; font-weight: 700; border: 1px solid #9c8663; background: #efe6cf; color: #5c4b36; cursor: pointer; }
+    .chip.active { background: #6eb06b; color: #0c210b; border-color: #3e753c; }
+    .chip.active-gold { background: #dfab2d; color: #241900; border-color: #8f6b12; }
+    input.code-input { background: #fffaf0; border: 1.5px solid #8c7654; color: #241c13; padding: 6px; border-radius: 7px; font-size: 0.94rem; text-transform: uppercase; width: 96px; text-align: center; letter-spacing: 3px; font-weight: 800; }
+
+    .footerbar { background: linear-gradient(180deg, #eadfc3 0%, #dcd0aa 100%); border-top: 2px solid #8a7352; padding: 0 12px; display: flex; align-items: center; justify-content: space-between; font-size: 0.74rem; color: #3e3121; font-weight: 700; gap: 8px; }
+    .foot-links { display: flex; align-items: center; gap: 10px; min-width: 0; overflow: hidden; }
+    .foot-btn { background: none; border: none; color: #3e3121; font-weight: 800; font-size: 0.74rem; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .modal-bg { display: none; position: fixed; inset: 0; z-index: 90; background: rgba(28,20,12,0.65); backdrop-filter: blur(3px); align-items: center; justify-content: center; padding: 20px; }
+    .modal-bg.open { display: flex; }
+    .modal-box { background: #f8f2e2; border: 3px solid #4a3a26; border-radius: 14px; max-width: 540px; width: 100%; max-height: 82vh; overflow-y: auto; padding: 20px; color: #241c13; }
+    .modal-box h3 { font-family: Georgia, serif; margin-bottom: 10px; border-bottom: 1.5px solid #b5a17f; padding-bottom: 6px; }
+    .log-list { display: grid; gap: 5px; font-size: 0.84rem; }
+    .log-row { background: #ebe1c5; padding: 6px 9px; border-radius: 6px; border-left: 3px solid #7d6748; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="top-group">
+      <span class="brand-title">EL ERUDOVICH</span>
+      <span class="sala-tag" id="topSala">Sin sala</span>
+      <button class="top-btn" onclick="openModal('rulesModal')">📖 Reglas</button>
+      <button class="top-btn" id="soundBtn" onclick="toggleSound()">🔊</button>
+      <button class="top-btn" onclick="openModal('logModal')">💬</button>
+    </div>
+    <div class="turn-pill" id="topTurnPill"><span>EL ERUDOVICH</span><span>⏱️</span></div>
+    <div class="top-group">
+      <span class="sala-tag" id="topPlayers">0/4</span>
+      <span class="player-dots" id="topDots"></span>
+      <button class="top-btn" onclick="toggleFullscreen()" title="Pantalla Completa">⛶</button>
+      <a href="/dev.html" class="top-btn">🛠️ Dev</a>
+      <button class="top-btn" onclick="if(state && confirm('¿Reiniciar esta mesa?')) socket.emit('resetGame')">↺</button>
+    </div>
+  </header>
+
+  <main class="main-grid">
+    <section class="board-stage">
+      <div class="board-wrap">
+        <svg class="board-svg" id="boardSvg" viewBox="0 0 1000 720" preserveAspectRatio="xMidYMid meet"></svg>
+        <div class="token-layer" id="tokenLayer"></div>
+      </div>
+    </section>
+
+    <aside class="right-col">
+      <div class="deck-bar">
+        <div class="deck-stack" id="deckStack"><div class="deck-card"></div><div class="deck-card"></div><div class="deck-card">E</div></div>
+        <div style="flex:1;">
+          <div class="sec-title" style="margin:0;">MAZO DE CARTAS</div>
+          <div id="deckInfo" style="font-size:0.76rem; color:#5c4b36; font-weight:700;">Cargando catálogo...</div>
+        </div>
+      </div>
+
+      <div>
+        <div class="sec-title" id="cardHeaderTitle">TARJETA DE PREGUNTA</div>
+        <div id="stageCardArea"></div>
+      </div>
+
+      <div>
+        <div class="sec-title">BANDEJA DE DADOS (2D6)</div>
+        <div class="felt-tray" id="feltTray"></div>
+        <div id="diceStatusBar" class="brass-btn sec" style="cursor:default; font-size:0.78rem; padding:5px 8px;">Esperando tirada...</div>
+      </div>
+
+      <div style="flex:1; display:flex; flex-direction:column;">
+        <div class="sec-title">MARCADOR / JUGADORES</div>
+        <div class="score-list" id="scoreList"></div>
+      </div>
+    </aside>
+  </main>
+
+  <footer class="footerbar">
+    <div class="foot-links">
+      <button class="foot-btn" onclick="openModal('logModal')">💬 <span id="footLastLog">Listo para comenzar El Erudovich</span></button>
+      <span>|</span>
+      <a href="/api/catalog" target="_blank" class="foot-btn" style="text-decoration:none;">📊 Catálogo</a>
+    </div>
+    <div style="white-space:nowrap;">Objetivo: 🪙 4 Monedas</div>
+  </footer>
+
+  <div class="modal-bg" id="rulesModal" onclick="closeModal('rulesModal')">
+    <div class="modal-box" onclick="event.stopPropagation()">
+      <h3>📖 Reglas de El Erudovich</h3>
+      <ul style="padding-left:18px; display:grid; gap:7px; font-size:0.88rem; line-height:1.4;">
+        <li><strong>Objetivo:</strong> El primer equipo en juntar <strong>4 monedas "El Erudovich"</strong> gana al instante.</li>
+        <li><strong>Colores:</strong> 🟦 <strong>Secuencia</strong> (ordenar), 🟥 <strong>Asociación</strong> (duelo de 5 pares, gana el que más acierta), 🟩 <strong>En Común</strong> (descubrir qué comparten), 🟨 <strong>Aproximación</strong> (juegan todos en secreto).</li>
+        <li><strong>Empate en Asociación:</strong> El pozo pasa al <strong>Pozo Acumulado</strong> para la próxima pregunta de Aproximación (o se desempata con otra carta).</li>
+        <li><strong>Casilleros especiales:</strong> <strong>★ Inicio</strong> (+1 moneda y $500 de cada rival), <strong>(S)</strong> carta de la suerte, <strong>(E)</strong> comprar moneda por $1.000, y <strong>3 pasadizos verdes</strong> (↗ avanzás si acertás, ↙ retrocedés si fallás).</li>
+      </ul>
+      <button class="brass-btn" style="margin-top:14px;" onclick="closeModal('rulesModal')">Entendido</button>
+    </div>
+  </div>
+  <div class="modal-bg" id="logModal" onclick="closeModal('logModal')">
+    <div class="modal-box" onclick="event.stopPropagation()">
+      <h3>🕒 Historial de Turnos</h3>
+      <div class="log-list" id="fullLogs"></div>
+      <button class="brass-btn" style="margin-top:12px;" onclick="closeModal('logModal')">Cerrar</button>
+    </div>
+  </div>
+
+<script>
+const socket = io();
+let roomInfo = { roomId: '', joinUrl: '', qrDataUrl: '' };
+let state = null, muted = false, audioCtx = null;
+let lastAnimRollSeq = -1, lastAnimQSeq = -1, lastAnimPasSeq = -1, renderedRollSeq = -1;
+let timerVal = 45, timerInt = null;
+let visualPositions = {}, hoppingTeamId = null, slidingTeamId = null;
+
+// Retratos vectoriales propios (nítidos a cualquier tamaño, sin depender de emojis ni JPEG)
+const CHAR_SVGS = {
+  sherlock: `<svg viewBox="0 0 64 64"><rect width="64" height="64" fill="#2f6647"/><circle cx="32" cy="36" r="14" fill="#f3d2b3"/><path d="M14,25 Q32,12 50,25 L46,30 Q32,22 18,30 Z" fill="#8b6b43" stroke="#241c13" stroke-width="2"/><path d="M22,22 Q32,8 42,22 Z" fill="#735532" stroke="#241c13" stroke-width="2"/><circle cx="27" cy="35" r="2" fill="#241c13"/><circle cx="37" cy="35" r="2" fill="#241c13"/><path d="M34,43 L48,47 L51,42" fill="none" stroke="#3b2614" stroke-width="3" stroke-linecap="round"/><circle cx="51" cy="40" r="3" fill="#5e3a1c"/></svg>`,
+  indiana: `<svg viewBox="0 0 64 64"><rect width="64" height="64" fill="#9a5d22"/><circle cx="32" cy="37" r="14" fill="#efc59b"/><ellipse cx="32" cy="24" rx="22" ry="5" fill="#593618" stroke="#241c13" stroke-width="2"/><path d="M20,23 L23,12 Q32,10 41,12 L44,23 Z" fill="#6e441f" stroke="#241c13" stroke-width="2"/><rect x="21" y="20" width="22" height="3.5" fill="#2e1b0a"/><circle cx="27" cy="36" r="2" fill="#241c13"/><circle cx="37" cy="36" r="2" fill="#241c13"/><path d="M27,44 Q32,47 37,44" fill="none" stroke="#5e3a1c" stroke-width="2.2" stroke-linecap="round"/></svg>`,
+  marilyn: `<svg viewBox="0 0 64 64"><rect width="64" height="64" fill="#b83242"/><path d="M14,44 Q12,16 32,14 Q52,16 50,44 Q42,40 32,42 Q22,40 14,44 Z" fill="#f7dd81" stroke="#241c13" stroke-width="2"/><circle cx="32" cy="37" r="13" fill="#fae0c8"/><circle cx="27" cy="35" r="2" fill="#241c13"/><circle cx="37" cy="35" r="2" fill="#241c13"/><circle cx="24" cy="41" r="1.2" fill="#241c13"/><path d="M27,43 Q32,48 37,43 Q32,41 27,43 Z" fill="#c92434"/></svg>`,
+  chaplin: `<svg viewBox="0 0 64 64"><rect width="64" height="64" fill="#46423d"/><circle cx="32" cy="38" r="13" fill="#f5e6d3"/><ellipse cx="32" cy="26" rx="18" ry="4" fill="#1c1917"/><path d="M20,25 Q20,11 32,11 Q44,11 44,25 Z" fill="#262220" stroke="#111" stroke-width="1.5"/><circle cx="27" cy="36" r="2.2" fill="#111"/><circle cx="37" cy="36" r="2.2" fill="#111"/><rect x="29" y="41" width="6" height="3.5" rx="1" fill="#111"/><path d="M26,47 Q32,50 38,47" fill="none" stroke="#111" stroke-width="1.8"/></svg>`,
+  einstein: `<svg viewBox="0 0 64 64"><rect width="64" height="64" fill="#326380"/><path d="M12,34 Q10,14 24,14 Q32,8 40,14 Q54,14 52,34 Q56,42 46,44 L18,44 Q8,42 12,34 Z" fill="#f2efe9" stroke="#241c13" stroke-width="1.8"/><circle cx="32" cy="38" r="13" fill="#f2cfb0"/><circle cx="27" cy="35" r="2" fill="#241c13"/><circle cx="37" cy="35" r="2" fill="#241c13"/><path d="M23,43 Q32,39 41,43 Q32,48 23,43 Z" fill="#f2efe9" stroke="#555" stroke-width="1"/></svg>`,
+  stormtrooper: `<svg viewBox="0 0 64 64"><rect width="64" height="64" fill="#475d78"/><path d="M18,24 Q18,12 32,12 Q46,12 46,24 L49,44 Q42,52 32,52 Q22,52 15,44 Z" fill="#f7f7f5" stroke="#1a1a1a" stroke-width="2.2"/><rect x="19" y="25" width="26" height="4" fill="#1a1a1a"/><path d="M21,31 L29,33 L27,36 L20,35 Z M43,31 L35,33 L37,36 L44,35 Z" fill="#1a1a1a"/><path d="M25,44 L32,40 L39,44" fill="none" stroke="#1a1a1a" stroke-width="3" stroke-linecap="round"/></svg>`,
+  harry: `<svg viewBox="0 0 64 64"><rect width="64" height="64" fill="#7d2534"/><circle cx="32" cy="37" r="14" fill="#f5d5b8"/><path d="M17,32 Q18,14 33,14 Q48,14 47,32 Q40,24 32,25 Q24,24 17,32 Z" fill="#2b1e16"/><circle cx="26" cy="37" r="5.5" fill="none" stroke="#1f1811" stroke-width="2.2"/><circle cx="38" cy="37" r="5.5" fill="none" stroke="#1f1811" stroke-width="2.2"/><line x1="31.5" y1="37" x2="32.5" y2="37" stroke="#1f1811" stroke-width="2.2"/><path d="M35,23 L32,28 L35,28 L33,32" fill="none" stroke="#f7c948" stroke-width="1.8"/></svg>`,
+  darin: `<svg viewBox="0 0 64 64"><rect width="64" height="64" fill="#9c7316"/><circle cx="32" cy="36" r="14" fill="#efc6a0"/><path d="M18,30 Q20,14 32,14 Q44,14 46,30 Q38,22 26,22 Z" fill="#3a2c20"/><rect x="20" y="32" width="10" height="6" rx="2" fill="#181512"/><rect x="34" y="32" width="10" height="6" rx="2" fill="#181512"/><line x1="30" y1="34" x2="34" y2="34" stroke="#181512" stroke-width="2"/><path d="M27,44 Q32,47 37,44" fill="none" stroke="#3a2c20" stroke-width="2"/></svg>`
+};
+
+// Geometría exacta del tablero vectorial 1000x720 (40 casilleros conectados en serpiente)
+const TILE_LAYOUT = [
+  // Fila 1 (L->R, y=75)
+  { id:0,  x:143, y:75,  w:112, h:64 }, { id:1,  x:259, y:75,  w:112, h:64 }, { id:2,  x:375, y:75,  w:112, h:64 },
+  { id:3,  x:491, y:75,  w:112, h:64 }, { id:4,  x:607, y:75,  w:112, h:64 }, { id:5,  x:723, y:75,  w:112, h:64 }, { id:6,  x:839, y:75,  w:112, h:64 },
+  // Fila 2 (R->L, y=163)
+  { id:7,  x:839, y:163, w:112, h:64 }, { id:8,  x:723, y:163, w:112, h:64 }, { id:9,  x:607, y:163, w:112, h:64 },
+  { id:10, x:491, y:163, w:112, h:64 }, { id:11, x:375, y:163, w:112, h:64 }, { id:12, x:259, y:163, w:112, h:64 }, { id:13, x:143, y:163, w:112, h:64 },
+  // Fila 3 (L->R, y=251)
+  { id:14, x:175, y:251, w:124, h:64 }, { id:15, x:305, y:251, w:124, h:64 }, { id:16, x:435, y:251, w:124, h:64 },
+  { id:17, x:565, y:251, w:124, h:64 }, { id:18, x:695, y:251, w:124, h:64 }, { id:19, x:825, y:251, w:124, h:64 },
+  // Fila 4 (R->L, y=455)
+  { id:20, x:825, y:455, w:124, h:64 }, { id:21, x:695, y:455, w:124, h:64 }, { id:22, x:565, y:455, w:124, h:64 },
+  { id:23, x:435, y:455, w:124, h:64 }, { id:24, x:305, y:455, w:124, h:64 }, { id:25, x:175, y:455, w:124, h:64 },
+  // Fila 5 (L->R, y=543)
+  { id:26, x:143, y:543, w:112, h:64 }, { id:27, x:259, y:543, w:112, h:64 }, { id:28, x:375, y:543, w:112, h:64 },
+  { id:29, x:491, y:543, w:112, h:64 }, { id:30, x:607, y:543, w:112, h:64 }, { id:31, x:723, y:543, w:112, h:64 }, { id:32, x:839, y:543, w:112, h:64 },
+  // Fila 6 (R->L, y=631)
+  { id:33, x:839, y:631, w:112, h:64 }, { id:34, x:723, y:631, w:112, h:64 }, { id:35, x:607, y:631, w:112, h:64 },
+  { id:36, x:491, y:631, w:112, h:64 }, { id:37, x:375, y:631, w:112, h:64 }, { id:38, x:259, y:631, w:112, h:64 }, { id:39, x:143, y:631, w:112, h:64 }
+];
+
+const CAT_COLORS = { INICIO: '#e2ad2b', SECUENCIA: '#4f99a3', ASOCIACION: '#d4563d', EN_COMUN: '#65a860', APROXIMACION: '#e2ad2b' };
+const CAT_FULL = { SECUENCIA: 'Secuencia', ASOCIACION: 'Asociación', EN_COMUN: 'En Común', APROXIMACION: 'Aproximación' };
+const CAT_SHORT = { INICIO: '★', SECUENCIA: '1-2-3', ASOCIACION: '⇄', EN_COMUN: '◎', APROXIMACION: '🎯' };
+const DIFF_LABELS = { 1: '★☆☆☆ Básica', 2: '★★☆☆ Intermedia', 3: '★★★☆ Difícil', 4: '★★★★ Experta' };
+const THEME_NAMES = { DEPORTES: '⚽ Deportes', CULTURA_POP_ARGENTINA: '🇦🇷 Pop Arg.', CULTURA_POP_MUNDIAL: '🌍 Pop Mundial', HISTORIA_ARGENTINA: '📜 Hist. Arg.', HISTORIA_MUNDIAL: '🏛️ Hist. Mundial' };
+
+const DEFAULT_BOARD = Array.from({ length: 40 }, (_, i) => ({
+  id: i, category: i === 0 ? 'INICIO' : ['SECUENCIA','ASOCIACION','EN_COMUN','APROXIMACION'][i % 4],
+  maxBet: i === 0 ? 500 : [50,100,150,200,250,300][i % 6], special: i === 0 ? 'INICIO' : null
+}));
+
+function renderIllustratedBoard() {
+  const svg = document.getElementById('boardSvg');
+  const tiles = state && state.board ? state.board : DEFAULT_BOARD;
+  const pasList = state && state.pasadizos ? state.pasadizos : [{ start: 5, end: 18 }, { start: 14, end: 27 }, { start: 30, end: 38 }];
+  const ct = state && state.started ? state.teams[state.turnTeamIndex] : null;
+  const activeId = ct ? (visualPositions[ct.id] ?? ct.posicion) : -1;
+
+  // 1. Fondo pergamino + borde barroco + curvas de conexión
+  let html = `
+    <defs>
+      <radialGradient id="parchBg" cx="50%" cy="46%" r="68%">
+        <stop offset="0%" stop-color="#f4ecd4"/>
+        <stop offset="68%" stop-color="#e3d6b3"/>
+        <stop offset="100%" stop-color="#ccb98e"/>
+      </radialGradient>
+      <linearGradient id="cartoucheGrad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#a5cf7e"/>
+        <stop offset="100%" stop-color="#6fa04c"/>
+      </linearGradient>
+      <marker id="pipeArrow" markerWidth="7" markerHeight="7" refX="5" refY="3.5" orient="auto">
+        <path d="M0,0 L7,3.5 L0,7 Z" fill="#dff5c9" stroke="#243a18" stroke-width="0.8"/>
+      </marker>
+    </defs>
+
+    <!-- Papel pergamino -->
+    <rect x="0" y="0" width="1000" height="720" rx="12" fill="url(#parchBg)"/>
+    <rect x="10" y="10" width="980" height="700" rx="9" fill="none" stroke="#3a2d1f" stroke-width="3"/>
+    <rect x="16" y="16" width="968" height="688" rx="6" fill="none" stroke="#7d6748" stroke-width="1.2"/>
+
+    <!-- Filigranas de las 4 esquinas -->
+    <g stroke="#4a3a26" stroke-width="2" fill="none" opacity="0.72">
+      <path d="M22,68 C22,36 36,22 68,22 M30,58 C32,38 38,32 58,30"/>
+      <path d="M978,68 C978,36 964,22 932,22 M970,58 C968,38 962,32 942,30"/>
+      <path d="M22,652 C22,684 36,698 68,698 M30,662 C32,682 38,688 58,690"/>
+      <path d="M978,652 C978,684 964,698 932,698 M970,662 C968,682 962,688 942,690"/>
+    </g>
+
+    <!-- Curvas semicirculares conectando las 6 filas -->
+    <g fill="none" stroke-linecap="round">
+      <!-- Giro derecho Fila 1 -> Fila 2 -->
+      <path d="M 895 75 C 958 75, 958 163, 895 163" stroke="#2c2319" stroke-width="46"/>
+      <path d="M 895 75 C 958 75, 958 163, 895 163" stroke="#efe6cc" stroke-width="40"/>
+      <path d="M 895 75 C 958 75, 958 163, 895 163" stroke="#d4563d" stroke-width="20" opacity="0.78"/>
+      <!-- Giro izquierdo Fila 2 -> Fila 3 -->
+      <path d="M 87 163 C 30 163, 30 251, 113 251" stroke="#2c2319" stroke-width="46"/>
+      <path d="M 87 163 C 30 163, 30 251, 113 251" stroke="#efe6cc" stroke-width="40"/>
+      <path d="M 87 163 C 30 163, 30 251, 113 251" stroke="#e2ad2b" stroke-width="20" opacity="0.78"/>
+      <!-- Giro derecho largo Fila 3 -> Fila 4 (rodea a Indiana) -->
+      <path d="M 887 251 C 974 251, 974 455, 887 455" stroke="#2c2319" stroke-width="34"/>
+      <path d="M 887 251 C 974 251, 974 455, 887 455" stroke="#efe6cc" stroke-width="28"/>
+      <path d="M 887 251 C 974 251, 974 455, 887 455" stroke="#85b366" stroke-width="14" opacity="0.85"/>
+      <!-- Giro izquierdo Fila 4 -> Fila 5 -->
+      <path d="M 113 455 C 30 455, 30 543, 87 543" stroke="#2c2319" stroke-width="46"/>
+      <path d="M 113 455 C 30 455, 30 543, 87 543" stroke="#efe6cc" stroke-width="40"/>
+      <path d="M 113 455 C 30 455, 30 543, 87 543" stroke="#d4563d" stroke-width="20" opacity="0.78"/>
+      <!-- Giro derecho Fila 5 -> Fila 6 -->
+      <path d="M 895 543 C 958 543, 958 631, 895 631" stroke="#2c2319" stroke-width="46"/>
+      <path d="M 895 543 C 958 543, 958 631, 895 631" stroke="#efe6cc" stroke-width="40"/>
+      <path d="M 895 543 C 958 543, 958 631, 895 631" stroke="#4f99a3" stroke-width="20" opacity="0.78"/>
+      <!-- Canal de retorno izquierdo Fila 6 (#39) -> Inicio (#0) -->
+      <path d="M 87 631 L 34 631 L 34 75 L 87 75" stroke="#2c2319" stroke-width="13" stroke-linejoin="round"/>
+      <path d="M 87 631 L 34 631 L 34 75 L 87 75" stroke="#85b366" stroke-width="8" stroke-linejoin="round" stroke-dasharray="12 6"/>
+    </g>
+    <text x="34" y="365" text-anchor="middle" font-size="11" font-weight="900" fill="#241c13" transform="rotate(-90 34 365)">⬆ VUELTA A INICIO (+1 MONEDA) ⬆</text>
+  `;
+
+  // 2. Cartucho central EL ERUDOVICH + Medallones de Sherlock e Indiana
+  html += `
+    <g transform="translate(500, 353)">
+      <ellipse cx="0" cy="0" rx="196" ry="52" fill="url(#cartoucheGrad)" stroke="#241c13" stroke-width="3"/>
+      <ellipse cx="0" cy="0" rx="180" ry="41" fill="#f3ebd3" stroke="#241c13" stroke-width="2"/>
+      <text x="0" y="-12" text-anchor="middle" font-family="Georgia,serif" font-size="14" font-weight="900" letter-spacing="4" fill="#3a2d1f">EL</text>
+      <text x="0" y="18" text-anchor="middle" font-family="Georgia,serif" font-size="36" font-weight="900" letter-spacing="3" fill="#1f1811">ERUDOVICH</text>
+      <text x="0" y="33" text-anchor="middle" font-size="9.5" font-weight="800" letter-spacing="2" fill="#5c4b36">EDICIÓN FAMILIAR</text>
+    </g>
+    <g transform="translate(150, 305)">
+      <circle cx="48" cy="48" r="46" fill="#e6d3a5" stroke="#241c13" stroke-width="3"/>
+      <svg x="6" y="6" width="84" height="84" viewBox="0 0 64 64"><clipPath id="clSh"><circle cx="32" cy="32" r="30"/></clipPath><g clip-path="url(#clSh)">${CHAR_SVGS.sherlock}</g></svg>
+    </g>
+    <g transform="translate(754, 305)">
+      <circle cx="48" cy="48" r="46" fill="#e6d3a5" stroke="#241c13" stroke-width="3"/>
+      <svg x="6" y="6" width="84" height="84" viewBox="0 0 64 64"><clipPath id="clIn"><circle cx="32" cy="32" r="30"/></clipPath><g clip-path="url(#clIn)">${CHAR_SVGS.indiana}</g></svg>
+    </g>
+  `;
+
+  // 3. Los 40 Casilleros con mancha de acuarela, precio serif, ícono de categoría, (S) y (E)
+  TILE_LAYOUT.forEach(L => {
+    const tile = tiles[L.id];
+    const col = CAT_COLORS[tile.category] || '#e2ad2b';
+    const x0 = L.x - L.w / 2, y0 = L.y - L.h / 2;
+    const isAct = L.id === activeId;
+    const pStart = pasList.find(p => p.start === L.id);
+    const pEnd = pasList.find(p => p.end === L.id);
+
+    html += `<g>
+      ${isAct ? `<rect class="active-halo" x="${x0 - 5}" y="${y0 - 5}" width="${L.w + 10}" height="${L.h + 10}" rx="9" fill="none" stroke="#f7c948" stroke-width="5"/>` : ''}
+      <rect x="${x0}" y="${y0}" width="${L.w}" height="${L.h}" rx="5" fill="#f3ebd4" stroke="#2b231b" stroke-width="${isAct ? 3.2 : 2}"/>
+      <!-- Mancha de acuarela orgánica -->
+      <path d="M${x0+7},${y0+11} Q${L.x},${y0+5} ${x0+L.w-7},${y0+12} Q${x0+L.w-4},${L.y} ${x0+L.w-8},${y0+L.h-10} Q${L.x},${y0+L.h-4} ${x0+8},${y0+L.h-10} Q${x0+4},${L.y} ${x0+7},${y0+11} Z" fill="${col}" opacity="0.82"/>
+      <!-- Número y tipo -->
+      <text x="${x0+5}" y="${y0+12}" font-size="9" font-weight="800" fill="#241c13" opacity="0.72">#${L.id}</text>
+      <text x="${x0+L.w-5}" y="${y0+12}" text-anchor="end" font-size="9.5" font-weight="900" fill="#1f1811" opacity="0.82">${pStart ? '↗'+pStart.end : (pEnd ? '↙'+pEnd.start : CAT_SHORT[tile.category])}</text>
+      <!-- Precio -->
+      <text x="${L.x - (tile.special === 'S' || tile.special === 'E' ? 12 : 0)}" y="${L.y + 8}" text-anchor="middle" font-family="Georgia,serif" font-size="${L.id === 0 ? 15 : 20}" font-weight="900" fill="#1b140d">${L.id === 0 ? '★ INICIO' : '$' + tile.maxBet}</text>
+      ${tile.special === 'S' ? `<circle cx="${x0+L.w-20}" cy="${L.y+2}" r="12" fill="#f8f2e2" fill-opacity="0.82" stroke="#2b231b" stroke-width="2"/><text x="${x0+L.w-20}" y="${L.y+6}" text-anchor="middle" font-family="Georgia,serif" font-size="13" font-weight="900" fill="#5e298f">S</text>` : ''}
+      ${tile.special === 'E' ? `<circle cx="${x0+L.w-20}" cy="${L.y+2}" r="12" fill="#f7e3a1" stroke="#2b231b" stroke-width="2.5"/><text x="${x0+L.w-20}" y="${L.y+6}" text-anchor="middle" font-family="Georgia,serif" font-size="13" font-weight="900" fill="#1f1811">E</text>` : ''}
+    </g>`;
+  });
+
+  // 4. Los 3 Pasadizos animados por encima de las filas intermedias
+  pasList.forEach(p => {
+    const a = TILE_LAYOUT[p.start], b = TILE_LAYOUT[p.end];
+    if (!a || !b) return;
+    const cx = (a.x + b.x) / 2 + (p.start === 14 ? -55 : 28), cy = (a.y + b.y) / 2;
+    html += `<g opacity="0.92">
+      <path d="M ${a.x} ${a.y+24} Q ${cx} ${cy} ${b.x} ${b.y-24}" fill="none" stroke="#213517" stroke-width="11" stroke-linecap="round"/>
+      <path class="pipe-flow" d="M ${a.x} ${a.y+24} Q ${cx} ${cy} ${b.x} ${b.y-24}" fill="none" stroke="#99d474" stroke-width="6" stroke-linecap="round" marker-end="url(#pipeArrow)"/>
+    </g>`;
+  });
+
+  // 5. Leyenda clara integrada al pie del tablero
+  html += `
+    <g transform="translate(500, 690)" font-size="11.5" font-weight="800" fill="#2b2116">
+      <rect x="-460" y="-13" width="920" height="23" rx="6" fill="#efe4c7" stroke="#9c8460" stroke-width="1.2"/>
+      <rect x="-445" y="-6" width="12" height="10" rx="2" fill="#4f99a3"/><text x="-428" y="3">Secuencia (1-2-3)</text>
+      <rect x="-315" y="-6" width="12" height="10" rx="2" fill="#d4563d"/><text x="-298" y="3">Asociación (⇄)</text>
+      <rect x="-195" y="-6" width="12" height="10" rx="2" fill="#65a860"/><text x="-178" y="3">En Común (◎)</text>
+      <rect x="-78"  y="-6" width="12" height="10" rx="2" fill="#e2ad2b"/><text x="-61"  y="3">Aproximación (🎯)</text>
+      <circle cx="72" cy="-1" r="7" fill="#f8f2e2" stroke="#2b231b" stroke-width="1.5"/><text x="72" y="3" text-anchor="middle" font-size="9" fill="#5e298f">S</text><text x="84" y="3">Suerte</text>
+      <circle cx="145" cy="-1" r="7" fill="#f7e3a1" stroke="#2b231b" stroke-width="1.5"/><text x="145" y="3" text-anchor="middle" font-size="9">E</text><text x="157" y="3">Moneda $1000</text>
+      <line x1="264" y1="-1" x2="288" y2="-1" stroke="#65a860" stroke-width="4" stroke-dasharray="5 3"/><text x="295" y="3">Pasadizo (↗/↙)</text>
+    </g>
+  `;
+
+  svg.innerHTML = html;
+  renderTokens();
+}
+
+function renderTokens() {
+  const tokenLayer = document.getElementById('tokenLayer');
+  if (!state) { tokenLayer.innerHTML = ''; return; }
+  const groups = {};
+  state.teams.filter(t => !t.eliminated).forEach(t => {
+    const pos = visualPositions[t.id] ?? t.posicion;
+    if (!groups[pos]) groups[pos] = [];
+    groups[pos].push(t);
+  });
+
+  let html = '';
+  Object.keys(groups).forEach(posKey => {
+    const list = groups[posKey], L = TILE_LAYOUT[Number(posKey)] || TILE_LAYOUT[0];
+    const baseX = (L.x / 1000) * 100, baseY = (L.y / 720) * 100;
+    const offsets = list.length === 1 ? [[0, 0]]
+      : list.length === 2 ? [[-2.3, -1.2], [2.3, 1.2]]
+      : list.length === 3 ? [[-2.7, -1.8], [2.7, -1.8], [0, 2.2]]
+      : [[-2.6, -2.0], [2.6, -2.0], [-2.6, 2.0], [2.6, 2.0]];
+    list.forEach((t, idx) => {
+      const [ox, oy] = offsets[idx] || [0, 0];
+      const cls = `char-token ${hoppingTeamId === t.id ? 'hopping' : ''} ${slidingTeamId === t.id ? 'sliding' : ''}`;
+      html += `<div class="${cls}" style="left:${baseX + ox}%; top:${baseY + oy}%;">
+        <div class="token-body">
+          <div class="token-pin" style="background:${t.color};">${CHAR_SVGS[t.avatar] || CHAR_SVGS.sherlock}</div>
+          <span class="token-tag">${t.name.slice(0, 9)}</span>
+        </div>
+      </div>`;
+    });
+  });
+  tokenLayer.innerHTML = html;
+}
+
+// Bandeja con paño verde + cubilete de cuero SVG + dados 3D marfil con inclinación isométrica real
+const PIP_MAP = { 1: [5], 2: [3, 7], 3: [3, 5, 7], 4: [1, 3, 7, 9], 5: [1, 3, 5, 7, 9], 6: [1, 3, 4, 6, 7, 9] };
+const FACE_ROT = { 1: [-14, 18], 2: [-14, 198], 3: [-14, -72], 4: [-14, 108], 5: [-104, 18], 6: [76, 18] };
+function makeDieFaceHTML(num, cls) { const p = PIP_MAP[num]; let c = ''; for (let i = 1; i <= 9; i++) c += p.includes(i) ? '<span class="pip"></span>' : '<span></span>'; return `<div class="die-face ${cls}">${c}</div>`; }
+
+const LEATHER_CUP_SVG = `<svg viewBox="0 0 80 80">
+  <g transform="rotate(-18 40 40)">
+    <path d="M18,22 L62,18 Q72,40 62,62 L18,58 Z" fill="#7c4b27" stroke="#2d190a" stroke-width="2.5"/>
+    <path d="M22,26 L58,23" stroke="#b37b4b" stroke-width="2" stroke-dasharray="4 3"/>
+    <path d="M22,54 L58,57" stroke="#b37b4b" stroke-width="2" stroke-dasharray="4 3"/>
+    <ellipse cx="18" cy="40" rx="8" ry="18" fill="#3b210e" stroke="#241307" stroke-width="2.5"/>
+    <ellipse cx="18" cy="40" rx="4.5" ry="12" fill="#1e0f05"/>
+  </g>
+</svg>`;
+
+function renderDiceTray(diceArr, rollSeq) {
+  const tray = document.getElementById('feltTray');
+  const animate = rollSeq > 0 && rollSeq !== renderedRollSeq;
+  if (animate) renderedRollSeq = rollSeq;
+  const vals = diceArr || [5, 3];
+  const cubes = vals.map((val, idx) => {
+    const [rx, ry] = FACE_ROT[val];
+    const initStyle = animate ? 'transform: rotateX(45deg) rotateY(45deg);' : `transition:none; transform: rotateX(${rx}deg) rotateY(${ry}deg);`;
+    return `<div class="die-slot ${animate ? 'toss-' + idx : ''}"><div class="die-scene"><div class="die-cube" id="tvDie${idx}" data-rx="${rx}" data-ry="${ry}" style="${initStyle}">
+      ${makeDieFaceHTML(1,'f1')}${makeDieFaceHTML(2,'f2')}${makeDieFaceHTML(3,'f3')}${makeDieFaceHTML(4,'f4')}${makeDieFaceHTML(5,'f5')}${makeDieFaceHTML(6,'f6')}
+    </div></div><div class="die-shadow"></div></div>`;
+  }).join('');
+  tray.innerHTML = cubes + `<div class="cup-svg-wrap ${animate ? 'shaking' : ''}">${LEATHER_CUP_SVG}</div>`;
+  if (animate) {
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      for (let i = 0; i < 2; i++) {
+        const el = document.getElementById('tvDie' + i);
+        if (el) el.style.transform = `rotateX(${Number(el.dataset.rx) + 720}deg) rotateY(${Number(el.dataset.ry) + (i === 0 ? 720 : 1080)}deg)`;
+      }
+    }));
+  }
+}
+
+setInterval(() => fetch('/health').catch(() => {}), 4 * 60 * 1000);
+function openModal(id) { document.getElementById(id).classList.add('open'); }
+function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+function toggleFullscreen() { if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {}); else document.exitFullscreen().catch(() => {}); }
+function ensureAudio() { if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)(); if (audioCtx.state === 'suspended') audioCtx.resume(); }
+function toggleSound() { muted = !muted; document.getElementById('soundBtn').innerText = muted ? '🔇' : '🔊'; }
+function playBeep(freq, dur, delay = 0, type = 'triangle', gainVal = 0.13) {
+  if (muted) return; ensureAudio();
+  const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+  osc.type = type; osc.frequency.setValueAtTime(freq, audioCtx.currentTime + delay);
+  gain.gain.setValueAtTime(gainVal, audioCtx.currentTime + delay);
+  gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + delay + dur);
+  osc.connect(gain); gain.connect(audioCtx.destination);
+  osc.start(audioCtx.currentTime + delay); osc.stop(audioCtx.currentTime + delay + dur);
+}
+function playSound(name) {
+  if (!name || muted) return;
+  if (name === 'dice') { [180,230,280,210,330,260].forEach((f,i) => playBeep(f, 0.05, i * 0.11, 'square', 0.06)); }
+  else if (name === 'step') { playBeep(320, 0.045, 0, 'sine', 0.12); playBeep(480, 0.03, 0.02, 'triangle', 0.07); }
+  else if (name === 'card') { playBeep(420, 0.07, 0, 'sine', 0.06); playBeep(620, 0.09, 0.06, 'triangle', 0.08); }
+  else if (name === 'good') { playBeep(523, 0.12, 0); playBeep(659, 0.12, 0.1); playBeep(784, 0.22, 0.2); }
+  else if (name === 'bad') { playBeep(220, 0.18, 0, 'sawtooth', 0.08); playBeep(165, 0.28, 0.16, 'sawtooth', 0.08); }
+  else if (name === 'coin') { playBeep(987, 0.09, 0); playBeep(1318, 0.25, 0.09); }
+  else if (name === 'win') { [523, 659, 784, 1046].forEach((f, i) => playBeep(f, 0.22, i * 0.12)); }
+}
+function startQuestionTimer() { stopQuestionTimer(); timerVal = 45; updateTimerDisplays(); timerInt = setInterval(() => { if (timerVal > 0) { timerVal--; updateTimerDisplays(); if (timerVal === 0) playBeep(300, 0.35, 0, 'sawtooth', 0.08); } }, 1000); }
+function stopQuestionTimer() { if (timerInt) { clearInterval(timerInt); timerInt = null; } }
+function updateTimerDisplays() { const txt = `0:${String(timerVal).padStart(2, '0')}s`; const m = document.getElementById('cardTimerVal'); if (m) m.innerText = txt; const t = document.getElementById('topTimerTxt'); if (t) t.innerText = `• ${txt}`; }
+
+const urlRoom = new URLSearchParams(window.location.search).get('room');
+const savedRoom = urlRoom || sessionStorage.getItem('erudito_board_room');
+if (savedRoom) socket.emit('attachBoard', { roomId: savedRoom, origin: window.location.origin, hostname: window.location.hostname });
+
+socket.on('roomNotFound', () => { sessionStorage.removeItem('erudito_board_room'); state = null; renderAll(); });
+socket.on('roomInfo', (info) => { roomInfo = info; sessionStorage.setItem('erudito_board_room', info.roomId); if (state) renderAll(); });
+socket.on('state', (newState) => {
+  state = newState;
+  if (state.lastSound) playSound(state.lastSound);
+  const willWalk = state.rollSeq > 0 && state.rollSeq !== lastAnimRollSeq && state.lastRollInfo && Array.isArray(state.lastRollInfo.path);
+  const willSlide = state.pasadizoSeq > 0 && state.pasadizoSeq !== lastAnimPasSeq && state.lastPasadizo;
+  state.teams.forEach(t => {
+    if (visualPositions[t.id] === undefined) visualPositions[t.id] = t.posicion;
+    else if (willWalk && t.id === state.lastRollInfo.teamId) visualPositions[t.id] = state.lastRollInfo.oldPos;
+    else if (willSlide && t.id === state.lastPasadizo.teamId) visualPositions[t.id] = state.lastPasadizo.from;
+    else visualPositions[t.id] = t.posicion;
+  });
+  renderAll();
+  if (willWalk) { lastAnimRollSeq = state.rollSeq; animateTokenWalk(state.lastRollInfo.teamId, state.lastRollInfo.path); }
+  if (willSlide) { lastAnimPasSeq = state.pasadizoSeq; animatePasadizoSlide(state.lastPasadizo.teamId, state.lastPasadizo.to); }
+});
+
+function animateTokenWalk(teamId, pathSteps) {
+  setTimeout(() => {
+    pathSteps.forEach((tileId, idx) => {
+      setTimeout(() => {
+        visualPositions[teamId] = tileId; hoppingTeamId = teamId; playSound('step'); renderIllustratedBoard();
+        setTimeout(() => { if (idx === pathSteps.length - 1) { hoppingTeamId = null; renderIllustratedBoard(); } }, 210);
+      }, idx * 230);
+    });
+  }, 1000);
+}
+function animatePasadizoSlide(teamId, destTile) {
+  setTimeout(() => {
+    slidingTeamId = teamId; visualPositions[teamId] = destTile; playSound('coin'); renderIllustratedBoard();
+    setTimeout(() => { slidingTeamId = null; renderIllustratedBoard(); }, 950);
+  }, 350);
+}
+function createNewRoom() { ensureAudio(); socket.emit('createRoom', { origin: window.location.origin, hostname: window.location.hostname }); }
+function joinExistingBoard() { ensureAudio(); const code = document.getElementById('boardCodeInput').value.trim().toUpperCase(); if (code) socket.emit('attachBoard', { roomId: code, origin: window.location.origin, hostname: window.location.hostname }); }
+
+function renderTopAndFooter() {
+  const salaEl = document.getElementById('topSala'), pillEl = document.getElementById('topTurnPill'), plEl = document.getElementById('topPlayers'), dotsEl = document.getElementById('topDots'), footLog = document.getElementById('footLastLog');
+  if (!state) { salaEl.innerText = 'Sin sala'; pillEl.innerHTML = `<span>EL ERUDOVICH</span><span>⏱️</span>`; plEl.innerText = '0/4'; dotsEl.innerHTML = ''; return; }
+  salaEl.innerText = `#${roomInfo.roomId || state.roomId}`;
+  plEl.innerText = `${state.teams.length}/4`;
+  dotsEl.innerHTML = [0,1,2,3].map(i => `<span class="pdot" style="${state.teams[i] ? `background:${state.teams[i].color}` : ''}"></span>`).join('');
+  if (state.started && state.phase !== 'GAME_OVER') {
+    const ct = state.teams[state.turnTeamIndex], showTimer = ['PREGUNTA', 'APROXIMACION_RESPUESTAS'].includes(state.phase);
+    pillEl.innerHTML = `<span>TURNO: ${ct.name.toUpperCase()}</span><span id="topTimerTxt">${showTimer ? `• 0:${String(timerVal).padStart(2,'0')}s` : ''}</span><span>⏱️</span>`;
+  } else if (state.phase === 'GAME_OVER') {
+    const w = state.teams.find(t => t.id === state.winnerId); pillEl.innerHTML = `<span>🏆 GANÓ: ${(w?.name || '').toUpperCase()}</span>`;
+  } else pillEl.innerHTML = `<span>SALA #${state.roomId}</span><span>⏱️</span>`;
+  if (state.logs && state.logs.length > 0) footLog.innerText = state.logs[0];
+  document.getElementById('fullLogs').innerHTML = (state.logs || []).map(l => `<div class="log-row">${l}</div>`).join('');
+}
+
+function renderRightColumn() {
+  const titleEl = document.getElementById('cardHeaderTitle'), cardArea = document.getElementById('stageCardArea');
+  const diceStatus = document.getElementById('diceStatusBar'), scoreList = document.getElementById('scoreList');
+  const deckInfo = document.getElementById('deckInfo'), deckStack = document.getElementById('deckStack');
+
+  if (!state) {
+    stopQuestionTimer();
+    deckInfo.innerText = 'Creá una mesa para preparar el mazo';
+    titleEl.innerText = 'BIENVENIDOS A EL ERUDOVICH';
+    cardArea.innerHTML = `<div class="ornate-card-wrap"><div class="ornate-card-inner"><div class="card-face ornate-card-front">
+      <div class="q-title">Tablero familiar online</div>
+      <p style="font-size:0.8rem; color:#5c4b36; margin-bottom:10px;">Creá una mesa para generar el QR y elegir sus personajes desde el celular.</p>
+      <button class="brass-btn" onclick="createNewRoom()">🎲 CREAR NUEVA MESA</button>
+      <div style="margin-top:9px; display:flex; justify-content:center; gap:6px;">
+        <input id="boardCodeInput" class="code-input" maxlength="4" placeholder="SALA" />
+        <button class="brass-btn sec" style="width:auto; margin:0; padding:6px 12px;" onclick="joinExistingBoard()">Abrir</button>
+      </div>
+    </div></div></div>`;
+    renderDiceTray([5, 3], 0);
+    diceStatus.innerText = 'Esperando inicio de partida';
+    scoreList.innerHTML = '<div style="font-size:0.82rem; color:#6b583f;">Todavía no hay jugadores conectados.</div>';
+    return;
+  }
+
+  deckInfo.innerHTML = `${state.deckRemaining || state.activeQuestionCount} cartas · ${state.selectedThemes.length} ejes${state.aproximacionRemainder > 0 ? `<div style="margin-top:2px;color:#8a5200;font-weight:900;">💰 Pozo acumulado: $${state.aproximacionRemainder} (próx. Aproximación)</div>` : ''}`;
+  const ct = state.teams[state.turnTeamIndex];
+  renderDiceTray(state.lastDice, state.rollSeq);
+
+  if (state.lastDice && state.lastRollInfo) diceStatus.innerText = `🎲 ${state.lastRollInfo.teamName}: ${state.lastDice[0]} + ${state.lastDice[1]} = ${state.lastRollInfo.steps} (#${state.lastRollInfo.newPos})`;
+  else if (state.started) diceStatus.innerText = `Turno de ${ct.name} — Tirar desde el celular`;
+  else diceStatus.innerText = `Sala #${state.roomId} lista`;
+
+  const ranked = [...state.teams].sort((a, b) => (b.monedas - a.monedas) || (b.plata - a.plata));
+  scoreList.innerHTML = ranked.length === 0 ? '<div style="font-size:0.82rem; color:#6b583f;">Escaneen el QR para elegir personaje...</div>' : ranked.map((t, idx) => {
+    const isTurn = state.started && ct && ct.id === t.id && state.phase !== 'GAME_OVER';
+    return `<div class="score-row ${isTurn ? 'is-turn' : ''} ${t.eliminated ? 'eliminated' : ''}">
+      <strong>${idx + 1}.</strong>
+      <div class="avatar-dot" style="background:${t.color}">${CHAR_SVGS[t.avatar] || CHAR_SVGS.sherlock}</div>
+      <div><strong>${t.name}</strong> ${isTurn ? '<span style="font-size:0.7rem; color:#7a5318;">(Turno)</span>' : ''}<div style="font-size:0.7rem; color:#69563c;">🪙 ${t.monedas}/4 · #${t.posicion}</div></div>
+      <strong style="font-family:Georgia,serif; font-size:0.9rem;">$${t.plata.toLocaleString('es-AR')}</strong>
+    </div>`;
+  }).join('');
+
+  if (!state.started) {
+    stopQuestionTimer();
+    titleEl.innerText = `SALA #${roomInfo.roomId || state.roomId} • ESCANEAR QR`;
+    cardArea.innerHTML = `<div class="ornate-card-wrap"><div class="ornate-card-inner"><div class="card-face ornate-card-front" style="padding-bottom:12px;">
+      ${roomInfo.qrDataUrl ? `<div class="qr-box"><img src="${roomInfo.qrDataUrl}" alt="QR" /></div>` : ''}
+      <div style="font-family:monospace; font-size:0.69rem; color:#5c4b36; word-break:break-all; margin-bottom:5px;">${roomInfo.joinUrl || ''}</div>
+      <div class="chips-wrap">${state.availableThemes.map(th => `<button class="chip ${state.selectedThemes.includes(th.id) ? 'active' : ''}" onclick="socket.emit('toggleTheme', { themeId: '${th.id}' })">${th.label}</button>`).join('')}</div>
+      <div class="chips-wrap">${state.availableDifficulties.map(d => `<button class="chip ${state.selectedDifficulties.includes(d.id) ? 'active' : ''}" onclick="socket.emit('toggleDifficulty', { diffId: ${d.id} })">${d.label}</button>`).join('')}</div>
+      <div class="chips-wrap">
+        <button class="chip ${state.difficultyOrder === 'ASC' ? 'active-gold' : ''}" onclick="socket.emit('setDifficultyOrder', { order: 'ASC' })">📈 Básica→Exp</button>
+        <button class="chip ${state.difficultyOrder === 'DESC' ? 'active-gold' : ''}" onclick="socket.emit('setDifficultyOrder', { order: 'DESC' })">🔥 Exp→Básica</button>
+        <button class="chip ${state.difficultyOrder === 'RANDOM' ? 'active-gold' : ''}" onclick="socket.emit('setDifficultyOrder', { order: 'RANDOM' })">🎲 Azar</button>
+      </div>
+      <button class="brass-btn" ${state.teams.length < 2 ? 'disabled' : ''} onclick="ensureAudio(); socket.emit('startGame')">${state.teams.length < 2 ? `Esperando equipos (${state.teams.length}/4)` : `¡COMENZAR PARTIDA!`}</button>
+    </div></div></div>`;
+    return;
+  }
+
+  if (state.phase === 'GAME_OVER') {
+    stopQuestionTimer();
+    const w = state.teams.find(t => t.id === state.winnerId);
+    titleEl.innerText = 'PARTIDA FINALIZADA';
+    cardArea.innerHTML = `<div class="ornate-card-wrap"><div class="ornate-card-inner"><div class="card-face ornate-card-front"><div class="q-title" style="font-size:1.3rem;">🏆 ¡${w?.name} GANÓ!</div><p style="font-size:0.85rem; color:#5c4b36;">4 monedas conseguidas con $${w?.plata}.</p><button class="brass-btn" onclick="socket.emit('resetGame')">JUGAR OTRA VEZ</button></div></div></div>`;
+    return;
+  }
+
+  const isQuestionPhase = ['PREGUNTA', 'APROXIMACION_RESPUESTAS'].includes(state.phase);
+  const animateCard = state.questionSeq > 0 && state.questionSeq !== lastAnimQSeq && isQuestionPhase;
+  if (animateCard) { lastAnimQSeq = state.questionSeq; startQuestionTimer(); deckStack.classList.remove('dealing'); void deckStack.offsetWidth; deckStack.classList.add('dealing'); }
+  if (!isQuestionPhase) stopQuestionTimer();
+
+  if (state.phase === 'TIRAR_DADOS') {
+    titleEl.innerText = `TURNO DE ${ct.name.toUpperCase()}`;
+    cardArea.innerHTML = `<div class="ornate-card-wrap"><div class="ornate-card-inner"><div class="card-face ornate-card-front"><div class="q-title">Pregunta ${state.consecutiveTurns + 1} de 3</div><p style="font-size:0.83rem; color:#5c4b36;">${ct.name} debe tirar los 2 dados desde su celular.</p></div></div></div>`;
+  } else if (state.phase === 'DEFINIR_APUESTA') {
+    const tile = state.board[ct.posicion];
+    titleEl.innerText = `CASILLERO #${tile.id} • MÁX $${tile.maxBet}`;
+    cardArea.innerHTML = `<div class="ornate-card-wrap"><div class="ornate-card-inner"><div class="card-face ornate-card-front"><div class="card-cat-bar" style="background:${CAT_COLORS[tile.category]};"></div><div class="q-title">${tile.special === 'INICIO' ? '★ INICIO (Elección libre)' : CAT_FULL[state.activeCategory]}</div>${state.justDrewLuckyCard ? `<div style="background:#efe0fb; border:1.5px solid #8a56b8; padding:6px; border-radius:7px; margin-bottom:7px; font-size:0.79rem;">🍀 <strong>${state.justDrewLuckyCard.card.titulo}:</strong> ${state.justDrewLuckyCard.card.desc}</div>` : ''}<p style="font-size:0.82rem; color:#5c4b36;">${ct.name} está definiendo rival y apuesta en su celular...</p></div></div></div>`;
+  } else if (state.phase === 'PREGUNTA' && state.currentQuestion) {
+    const q = state.currentQuestion, rival = state.teams.find(t => t.id === state.rivalTeamId);
+    const reader = state.teams.find(t => t.id === (state.readerTeamId || state.rivalTeamId)) || rival;
+    const isAsoc = state.activeCategory === 'ASOCIACION';
+    titleEl.innerText = isAsoc ? `⚔️ DUELO ASOCIACIÓN • ${ct.name} vs ${rival.name} ($${state.pot})` : `TARJETA • ${CAT_FULL[state.activeCategory].toUpperCase()} ($${state.pot})`;
+    let listHtml = '';
+    if (q.items) listHtml = `<div class="q-grid">${q.items.map((it, i) => `<div class="q-item"><strong>${String.fromCharCode(65 + i)})</strong> ${it}</div>`).join('')}</div>`;
+    else if (q.colA && q.colB) listHtml = `<div class="cols-2"><div class="q-grid">${q.colA.map((it, i) => `<div class="q-item"><strong>${i+1}.</strong> ${it}</div>`).join('')}</div><div class="q-grid">${q.colB.map((it, i) => `<div class="q-item"><strong>${String.fromCharCode(65+i)}.</strong> ${it}</div>`).join('')}</div></div>`;
+    cardArea.innerHTML = `<div class="ornate-card-wrap"><div class="ornate-card-inner ${animateCard ? 'deal-anim' : ''}">
+      <div class="card-face ornate-card-front">
+        <div class="card-cat-bar" style="background:${CAT_COLORS[state.activeCategory]};"></div>
+        <div class="badges-row"><span class="pill-badge">${THEME_NAMES[q.tema] || q.tema}</span><span class="pill-badge">${DIFF_LABELS[q.dificultad] || ''}</span><span class="pill-badge">Lee: ${reader.name}</span></div>
+        ${isAsoc ? `<div style="font-size:0.73rem;font-weight:800;color:#7a4b14;margin-bottom:3px;">⚔️ ${ct.name} vs ${rival.name} — Gana quien más pares acierte</div>` : ''}
+        <div class="q-title">${q.consigna}</div>${listHtml}
+        <div class="timer-medallion" id="cardTimerVal">0:${String(timerVal).padStart(2,'0')}s</div>
+      </div><div class="card-face ornate-card-back">EL ERUDOVICH</div></div></div>`;
+  } else if (state.phase === 'APROXIMACION_RESPUESTAS' && state.currentQuestion) {
+    const q = state.currentQuestion, active = state.teams.filter(t => !t.eliminated);
+    titleEl.innerText = `APROXIMACIÓN • POZO $${state.pot + state.aproximacionRemainder}`;
+    cardArea.innerHTML = `<div class="ornate-card-wrap"><div class="ornate-card-inner ${animateCard ? 'deal-anim' : ''}">
+      <div class="card-face ornate-card-front">
+        <div class="card-cat-bar" style="background:#e2ad2b;"></div>
+        <div class="badges-row"><span class="pill-badge">${THEME_NAMES[q.tema] || q.tema}</span><span class="pill-badge">${DIFF_LABELS[q.dificultad] || ''}</span></div>
+        <div class="q-title">${q.consigna}</div>
+        <div class="q-grid">${active.map(t => `<div class="aprox-row"><span>${t.name}</span><span>${state.aproxSubmittedIds.includes(t.id) ? '✅ Listo' : '⏳ Pensando...'}</span></div>`).join('')}</div>
+        <div class="timer-medallion" id="cardTimerVal">0:${String(timerVal).padStart(2,'0')}s</div>
+      </div><div class="card-face ornate-card-back">APROXIMACIÓN</div></div></div>`;
+  } else if (state.phase === 'APROXIMACION_REVELADA' && state.aproxResult) {
+    const r = state.aproxResult;
+    titleEl.innerText = 'RESULTADO DE APROXIMACIÓN';
+    cardArea.innerHTML = `<div class="ornate-card-wrap"><div class="ornate-card-inner"><div class="card-face ornate-card-front"><div class="card-cat-bar" style="background:#e2ad2b;"></div><div class="q-title">Exacta: <span style="color:#2b6b28;">${r.target} ${r.unidad}</span></div><div class="q-grid">${r.guesses.map(g => `<div class="aprox-row ${g.isWinner ? 'aprox-winner' : ''}"><span>${g.name}</span><span>${g.guess} ${g.isWinner ? `🏆 +$${r.share}` : ''}</span></div>`).join('')}</div><p style="font-size:0.75rem; color:#5c4b36; margin-top:8px;">${ct.name} toca "Continuar" en su celular.</p></div></div></div>`;
+  } else if (state.phase === 'POST_PREGUNTA_COMPRA') {
+    titleEl.innerText = 'CASILLERO (E) • MONEDA';
+    cardArea.innerHTML = `<div class="ornate-card-wrap"><div class="ornate-card-inner"><div class="card-face ornate-card-front"><div class="q-title">🪙 Compra opcional</div><p style="font-size:0.83rem; color:#5c4b36;">${ct.name} decide si compra 1 moneda por $1.000.</p></div></div></div>`;
+  }
+}
+
+function renderAll() { renderTopAndFooter(); renderIllustratedBoard(); renderRightColumn(); }
+renderAll();
+</script>
+</body>
+</html>

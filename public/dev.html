@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>El Erudovich - Modo Desarrollador</title>
+  <script src="/socket.io/socket.io.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, sans-serif; }
+    body { background: #dfd4b6; color: #261e16; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+    .dev-bar { background: linear-gradient(180deg, #faf4e3, #e6dac0); border-bottom: 2px solid #8a7352; padding: 6px 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+    .dev-title { font-family: Georgia, serif; font-weight: 900; color: #241c13; font-size: 0.9rem; margin-right: 4px; }
+    select, .btn { padding: 5px 9px; border-radius: 7px; border: 1.5px solid #8c7654; background: #fbf7ec; color: #241c13; font-size: 0.8rem; font-weight: 700; cursor: pointer; text-decoration: none; }
+    .btn-gold { background: linear-gradient(180deg, #dfc68e, #b79452); border-color: #6b522c; }
+    .btn-green { background: #7ab877; border-color: #3f753c; color: #0c210b; }
+    .btn-purple { background: #8c5cb5; border-color: #4f2f6e; color: #fff; }
+    .workspace { flex: 1; display: grid; grid-template-columns: 1.65fr 1fr; gap: 10px; padding: 10px; overflow: hidden; }
+    .board-pane { border: 2px solid #7d6748; border-radius: 10px; overflow: hidden; background: #e6dcc0; }
+    .phones-pane { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 8px; overflow-y: auto; }
+    .phone-shell { display: flex; flex-direction: column; border: 2px solid #7d6748; border-radius: 12px; overflow: hidden; background: #efe7cf; min-height: 520px; }
+    .phone-label { padding: 4px 8px; font-size: 0.76rem; font-weight: 900; text-align: center; color: #fff; }
+    iframe { width: 100%; height: 100%; border: none; flex: 1; }
+  </style>
+</head>
+<body>
+  <div class="dev-bar">
+    <span class="dev-title">🛠️ DEV — EL ERUDOVICH v7</span>
+    <select id="teamCount"><option value="2">2 Personajes</option><option value="3" selected>3 Personajes</option><option value="4">4 Personajes</option></select>
+    <button class="btn btn-gold" onclick="startDev()">⚡ Nueva Partida</button>
+    <span style="opacity:0.4;">|</span>
+    <select id="jumpTile">
+      <option value="0">#0 ★ INICIO</option>
+      <option value="1">#1 Asociación ($300)</option>
+      <option value="4">#4 Aproximación + Suerte (S)</option>
+      <option value="5">#5 Pasadizo 5→18</option>
+      <option value="7">#7 Compra Moneda (E)</option>
+      <option value="10">#10 Aproximación ($250)</option>
+      <option value="14">#14 Pasadizo 14→27</option>
+      <option value="18">#18 Pasadizo Fin (18→5)</option>
+      <option value="30">#30 Pasadizo 30→38</option>
+    </select>
+    <button class="btn btn-green" onclick="devDo('MOVE_TO', document.getElementById('jumpTile').value)">Mover Turno</button>
+    <button class="btn" onclick="devDo('ADD_MONEY')">💵 +$1000</button>
+    <button class="btn btn-purple" onclick="devDo('ADD_COIN')">🪙 +1 Moneda</button>
+    <a href="/api/catalog" target="_blank" class="btn">📊 Catálogo</a>
+    <a href="/" class="btn" style="margin-left:auto;">← Juego Normal</a>
+  </div>
+  <div class="workspace">
+    <div class="board-pane"><iframe id="boardFrame" title="Tablero"></iframe></div>
+    <div class="phones-pane" id="phonesPane"></div>
+  </div>
+<script>
+const socket = io(); let activeRoomId = null;
+function startDev() { socket.emit('createDevRoom', { teamCount: Number(document.getElementById('teamCount').value) }); }
+socket.on('devRoomReady', ({ roomId, teams }) => {
+  activeRoomId = roomId;
+  document.getElementById('boardFrame').src = `/index.html?room=${roomId}`;
+  document.getElementById('phonesPane').innerHTML = teams.map((t, idx) => `<div class="phone-shell"><div class="phone-label" style="background:${t.color};">📱 ${t.name}</div><iframe src="/play.html?sala=${roomId}&slot=dev${idx + 1}&teamId=${t.id}" title="${t.name}"></iframe></div>`).join('');
+});
+function devDo(action, value = null) { if (activeRoomId) socket.emit('devAction', { roomId: activeRoomId, action, value }); }
+startDev();
+</script>
+</body>
+</html>
