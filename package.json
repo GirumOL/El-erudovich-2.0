@@ -1,0 +1,17 @@
+{
+  "name": "el-erudovich",
+  "version": "5.0.0",
+  "description": "El Erudovich - Juego web multi-sala con tablero pergamino, dados 3D, dev mode y catalogo modular sin duplicados",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "qrcode": "^1.5.3",
+    "socket.io": "^4.7.5"
+  }
+}
